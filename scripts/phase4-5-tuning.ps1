@@ -1,12 +1,13 @@
+# Built by Hari - MIT License
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
   New-PC playbook, Phase 4 (startup, background, Windows Search) and Phase 5 (gaming) tuning.
 
 .DESCRIPTION
-  Run from an elevated PowerShell opened by the SAME Windows account that uses the PC
-  (pass it as -ExpectedUser), so HKCU is that user's hive. Safe to re-run: every change checks the current
-  value first and is skipped if it already matches.
+  Admin. Supports -WhatIf / -Confirm. Run from an elevated PowerShell opened by the SAME Windows account that
+  uses the PC (pass it as -ExpectedUser), so HKCU is that user's hive. Safe to re-run: every change checks the
+  current value first and is skipped if it already matches.
 
   Every registry key is exported to changelog\reg-backups\<name>-before.reg before it is
   changed. On a re-run the first backup is kept and a timestamped one is added.
@@ -21,35 +22,29 @@
   - Power plan: powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
 #>
 
+[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     # the Windows account name that uses this PC; the script stops if it runs as anyone else
-    [Parameter(Mandatory = $true)][string]$ExpectedUser
+    [Parameter(Mandatory = $true)][string]$ExpectedUser,
+    [string]$LogDir = (Join-Path $env:USERPROFILE 'Developer - Hari\changelog'),
+    # HKCU Run values to turn off in Task Manager's Startup list (Edge auto-launch values are always included)
+    [string[]]$StartupApps = @('Steam', 'Discord'),
+    # Realtek audio service startup (RtkAudUService, HKLM Run). Default: leave it on, it drives the
+    # Realtek Audio Console / jack detection on some boards.
+    [switch]$DisableRealtekStartup,
+    # Delivery Optimization is set to LAN-only (policy DODownloadMode=1) unless you pass this. Windows Update
+    # itself keeps working; Settings shows "managed by your organization" for that one toggle.
+    [switch]$SkipDeliveryOptimization
 )
-
-# ============================== SWITCHES ==============================
-# Realtek audio service startup (RtkAudUService, HKLM Run). The old PC had it OFF, but it
-# drives the Realtek Audio Console / jack detection on some boards. Default: leave it on.
-$DisableRealtekStartup = $false
-
-# Delivery Optimization -> local network only (PCs on your LAN, not the internet).
-# Playbook Phase 4 lists this as OPTIONAL ("Delivery Optimization -> local network only"),
-# and settings.md lists it as an optional old-PC to-do. Default $true because it only stops
-# your upload bandwidth being used to seed other people's Windows updates over the internet;
-# Windows Update itself keeps working (it falls back to Microsoft's servers).
-# It is set via policy (DODownloadMode=1), so Settings will show "managed by your organization"
-# for that one toggle. Set to $false to skip.
-$DeliveryOptimizationLanOnly = $true
-# ======================================================================
+$DeliveryOptimizationLanOnly = -not $SkipDeliveryOptimization
 
 $ErrorActionPreference = 'Continue'
 $Stamp      = Get-Date -Format 'yyyy-MM-dd_HHmm'
-$Hub        = Join-Path $env:USERPROFILE 'Developer - Hari'
-$LogDir     = Join-Path $Hub 'changelog'
 $BackupDir  = Join-Path $LogDir 'reg-backups'
 $LogFile    = Join-Path $LogDir "${Stamp}_phase4-5.log"
 
-New-Item -ItemType Directory -Force -Path $LogDir    | Out-Null
-New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
+New-Item -ItemType Directory -Force -Path $LogDir    -WhatIf:$false | Out-Null
+New-Item -ItemType Directory -Force -Path $BackupDir -WhatIf:$false | Out-Null
 Start-Transcript -Path $LogFile -Append | Out-Null
 
 Write-Host "Phase 4-5 tuning  $(Get-Date)  user=$env:USERNAME  computer=$env:COMPUTERNAME" -ForegroundColor Cyan
@@ -91,13 +86,16 @@ function Get-RegValue([string]$PsPath, [string]$Name) {
     try { return (Get-ItemProperty -Path $PsPath -Name $Name -ErrorAction Stop).$Name } catch { return $null }
 }
 
-function Set-RegDword([string]$PsPath, [string]$Name, [int]$Value, [string]$BackupName, [string]$Label) {
+function Set-RegDword {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$PsPath, [string]$Name, [int]$Value, [string]$BackupName, [string]$Label)
     $before = Get-RegValue $PsPath $Name
     if ($null -ne $before -and [int]$before -eq $Value) {
         Write-Host "[skip] $Label already $Value"
         Add-Result $Label $before $Value 'already set'
         return
     }
+    if (-not $PSCmdlet.ShouldProcess($Label, "Set $PsPath\$Name = $Value")) { Add-Result $Label $before $Value 'WhatIf'; return }
     Backup-RegKey $PsPath $BackupName
     if (-not (Test-Path $PsPath)) { New-Item -Path $PsPath -Force | Out-Null }
     New-ItemProperty -Path $PsPath -Name $Name -PropertyType DWord -Value $Value -Force | Out-Null
@@ -115,7 +113,9 @@ function Get-StartupState($bytes) {
     if (($bytes[0] % 2) -eq 0) { return 'enabled' } else { return 'disabled' }   # 02/06 = on, 03/07 = off
 }
 
-function Disable-StartupApproved([string]$ApprovedKey, [string]$ValueName, [string]$BackupName) {
+function Disable-StartupApproved {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$ApprovedKey, [string]$ValueName, [string]$BackupName)
     $label = "Startup: $ValueName"
     $before = Get-RegValue $ApprovedKey $ValueName
     $beforeState = Get-StartupState $before
@@ -124,6 +124,7 @@ function Disable-StartupApproved([string]$ApprovedKey, [string]$ValueName, [stri
         Add-Result $label $beforeState 'disabled' 'already set'
         return
     }
+    if (-not $PSCmdlet.ShouldProcess($label, "Disable startup in $ApprovedKey")) { Add-Result $label $beforeState $beforeState 'WhatIf'; return }
     Backup-RegKey $ApprovedKey $BackupName
     if (-not (Test-Path $ApprovedKey)) { New-Item -Path $ApprovedKey -Force | Out-Null }
     New-ItemProperty -Path $ApprovedKey -Name $ValueName -PropertyType Binary -Value $DisabledBytes -Force | Out-Null
@@ -133,7 +134,7 @@ function Disable-StartupApproved([string]$ApprovedKey, [string]$ValueName, [stri
 }
 
 # =====================================================================
-# PHASE 4 — Startup apps
+# PHASE 4 - Startup apps
 # Playbook: only Windows Security + recorder (Segra) + FanControl on. Discord, launchers,
 # Edge auto-launch off. Done the Task Manager way (StartupApproved), Run values kept.
 # UNDO (any item): Task Manager -> Startup apps -> right-click -> Enable, or import
@@ -145,8 +146,8 @@ $HkcuApproved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Startu
 
 $runNames = @()
 if (Test-Path $HkcuRun) { $runNames = (Get-Item $HkcuRun).Property }
-$targets = @($runNames | Where-Object { $_ -eq 'Steam' -or $_ -eq 'Discord' -or $_ -like 'MicrosoftEdgeAutoLaunch_*' })
-foreach ($n in @('Steam', 'Discord')) {
+$targets = @($runNames | Where-Object { $StartupApps -contains $_ -or $_ -like 'MicrosoftEdgeAutoLaunch_*' })
+foreach ($n in $StartupApps) {
     if ($targets -notcontains $n) { Write-Host "[info] HKCU Run has no '$n' value; nothing to disable."; Add-Result "Startup: $n" '(not present)' '(not present)' 'n/a' }
 }
 if (-not ($targets | Where-Object { $_ -like 'MicrosoftEdgeAutoLaunch_*' })) {
@@ -175,7 +176,7 @@ if ($DisableRealtekStartup) {
         Write-Host "[info] RtkAudUService not found in HKLM Run / Run32."
     }
 } else {
-    Write-Host "[note] RtkAudUService (Realtek) left ON. The old PC had it off; set `$DisableRealtekStartup = `$true to match."
+    Write-Host "[note] RtkAudUService (Realtek) left ON. The old PC had it off; pass -DisableRealtekStartup to match."
     Add-Result 'Startup: RtkAudUService' 'enabled' 'enabled' 'skipped (switch off)'
 }
 
@@ -205,6 +206,7 @@ foreach ($task in $mrTasks) {
         Add-Result $label "State=$before" "State=$before" 'already set'
         continue
     }
+    if (-not $PSCmdlet.ShouldProcess($label, 'Set StartupTask State=1 (disabled)')) { Add-Result $label "State=$before" "State=$before" 'WhatIf'; continue }
     Backup-RegKey $taskPath 'startuptask-mixedrealitylink'
     New-ItemProperty -Path $taskPath -Name 'State' -PropertyType DWord -Value 1 -Force | Out-Null
     $after = Get-RegValue $taskPath 'State'
@@ -213,8 +215,8 @@ foreach ($task in $mrTasks) {
 }
 
 # =====================================================================
-# PHASE 4 — Windows Search: Bing web results off
-# Old PC set this on 28 Nov 2026 to stop SearchApp crashing (settings.md section 2).
+# PHASE 4 - Windows Search: Bing web results off
+# Turned off to stop SearchApp crashing (see your settings notes).
 # Takes effect after sign-out / sign-in (or restart of Explorer/SearchHost).
 # UNDO: import changelog\reg-backups\search-hkcu-before.reg, or set both values back to 1
 #   (or delete them: Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' BingSearchEnabled,CortanaConsent)
@@ -225,7 +227,7 @@ Set-RegDword $SearchKey 'BingSearchEnabled' 0 'search-hkcu' 'Search: BingSearchE
 Set-RegDword $SearchKey 'CortanaConsent'    0 'search-hkcu' 'Search: CortanaConsent'
 
 # =====================================================================
-# PHASE 4 — Edge Startup boost + background mode off (policy)
+# PHASE 4 - Edge Startup boost + background mode off (policy)
 # Playbook Phase 4: "Edge Startup boost + background apps off".
 # edge://policy will list these; Edge settings show "managed by your organization" for them.
 # UNDO: import changelog\reg-backups\edge-policy-hklm-before.reg, or
@@ -238,7 +240,7 @@ Set-RegDword $EdgePol 'StartupBoostEnabled'   0 'edge-policy-hklm' 'Edge policy:
 Set-RegDword $EdgePol 'BackgroundModeEnabled' 0 'edge-policy-hklm' 'Edge policy: BackgroundModeEnabled'
 
 # =====================================================================
-# PHASE 4 — OPTIONAL: Delivery Optimization -> local network only  ($DeliveryOptimizationLanOnly)
+# PHASE 4 - OPTIONAL: Delivery Optimization -> local network only  ($DeliveryOptimizationLanOnly)
 # DODownloadMode: 0 = HTTP only, 1 = LAN peers only, 3 = LAN + internet peers.
 # UNDO: import changelog\reg-backups\deliveryoptimization-policy-before.reg, or
 #   Remove-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' DODownloadMode
@@ -252,14 +254,14 @@ if ($DeliveryOptimizationLanOnly) {
 }
 
 # =====================================================================
-# PHASE 5 — Game Mode on
+# PHASE 5 - Game Mode on
 # UNDO: Settings -> Gaming -> Game Mode -> Off, or import changelog\reg-backups\gamebar-hkcu-before.reg
 # =====================================================================
 Write-Host "`n=== Phase 5: gaming ===" -ForegroundColor Cyan
 Set-RegDword 'HKCU:\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 1 'gamebar-hkcu' 'Game Mode: AutoGameModeEnabled'
 
 # =====================================================================
-# PHASE 5 — Game Bar captures stay off (Segra is the recorder)
+# PHASE 5 - Game Bar captures stay off (Segra is the recorder)
 # GameDVR_Enabled is already 0; this only re-asserts it and the matching per-user capture flag.
 # UNDO: Settings -> Gaming -> Captures -> record what happened on, or import
 #   changelog\reg-backups\gameconfigstore-hkcu-before.reg and gamedvr-hkcu-before.reg
@@ -268,14 +270,14 @@ Set-RegDword 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0 'gameconfigstore
 Set-RegDword 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' 'AppCaptureEnabled' 0 'gamedvr-hkcu' 'Game Bar captures: AppCaptureEnabled'
 
 # =====================================================================
-# PHASE 5 — Transparency effects off
+# PHASE 5 - Transparency effects off
 # UNDO: Settings -> Personalization -> Colors -> Transparency effects On, or import
 #   changelog\reg-backups\personalize-hkcu-before.reg (EnableTransparency=1)
 # =====================================================================
 Set-RegDword 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'EnableTransparency' 0 'personalize-hkcu' 'Transparency effects: EnableTransparency'
 
 # =====================================================================
-# PHASE 5 — Power plan: High performance
+# PHASE 5 - Power plan: High performance
 # (The "AMD Ryzen High Performance" plan from the old PC does not ship with current AMD
 #  chipset drivers on Windows 11; Windows' own High performance plan is the playbook fallback.)
 # UNDO: powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e   (Balanced)
@@ -289,10 +291,12 @@ if ($planBefore -match $HighPerf) {
     Write-Host "[skip] High performance already active"
     Add-Result 'Power plan' $planBefore $planBefore 'already set'
 } elseif ((& powercfg.exe /list) -join ' ' -match $HighPerf) {
-    & powercfg.exe /setactive $HighPerf
-    $planAfter = (& powercfg.exe /getactivescheme) -join ' '
-    Write-Host "After:  $planAfter" -ForegroundColor Green
-    Add-Result 'Power plan' $planBefore $planAfter 'changed'
+    if ($PSCmdlet.ShouldProcess('Power plan', 'Activate High performance')) {
+        & powercfg.exe /setactive $HighPerf
+        $planAfter = (& powercfg.exe /getactivescheme) -join ' '
+        Write-Host "After:  $planAfter" -ForegroundColor Green
+        Add-Result 'Power plan' $planBefore $planAfter 'changed'
+    } else { Add-Result 'Power plan' $planBefore $planBefore 'WhatIf' }
 } else {
     Write-Warning "High performance plan $HighPerf not in powercfg /list; not changed."
     Add-Result 'Power plan' $planBefore $planBefore 'NOT FOUND'
