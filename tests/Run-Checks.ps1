@@ -5,7 +5,7 @@
   files, and confirm the licence header is the first line of every script.
 .DESCRIPTION
   Exit code 0 = all good, 1 = something failed. If PSScriptAnalyzer cannot be installed the analyzer step is skipped
-  with a note (use -RequireAnalyzer in CI to make that a failure).
+  with a note (use in CI to make that a failure).
 #>
 [CmdletBinding()]
 param([switch]$RequireAnalyzer)

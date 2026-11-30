@@ -51,7 +51,7 @@ Run Python scripts with `python -I`.
 pwsh ./tests/Run-Checks.ps1   # parse all .ps1, PSScriptAnalyzer, py_compile; runs nothing from scripts\
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same checks on `windows-latest` plus a gitleaks secret scan.
+Run the checks locally; nothing in this repo runs on GitHub (no workflows).
 Every script starts with `# Built by Hari - MIT License` (MIT, see `LICENSE`).
 
 ## Lessons learned
