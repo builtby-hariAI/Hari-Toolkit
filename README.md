@@ -1,14 +1,77 @@
 # Hari-Toolkit
 
+PowerShell scripts, checklists and notes for cleaning up and setting up a Windows PC (drivers, updates, apps,
+startup and gaming tuning, local AI), for anyone setting up a new Windows PC who wants every change logged,
+previewable with `-WhatIf`, and undoable.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6)](#scripts)
+[![PowerShell](https://img.shields.io/badge/language-PowerShell-5391FE)](scripts)
+[![Status: 0.1.0 early](https://img.shields.io/badge/status-0.1.0%20early-yellow)](docs/STATUS.md)
+
 Built by Hari. Companion to [PC Manager](https://github.com/builtby-hariAI/PC-Manager) and [HariAI](https://github.com/builtby-hariAI/HariAI).
+
+## Quick links
+
+| Need | Go to |
+|---|---|
+| Run order | [At a glance](#at-a-glance) |
+| Script reference | [docs/SCRIPTS.md](docs/SCRIPTS.md) |
+| Checklist | [checklists/dev-and-ai-setup.md](checklists/dev-and-ai-setup.md) |
+| Progress | [docs/STATUS.md](docs/STATUS.md) |
+| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Security | [SECURITY.md](SECURITY.md) |
+| Issues | [Open issues](https://github.com/builtby-hariAI/Hari-Toolkit/issues) |
+| Pull requests | [Open PRs](https://github.com/builtby-hariAI/Hari-Toolkit/pulls) |
+
+## At a glance
+
+Suggested order, inferred from the phase numbers in the script names and their dependencies (apps are
+installed before their startup entries are turned off). There is no Phase 3 script yet (TBD).
+
+```mermaid
+flowchart TD
+    S["Read the script, run it with -WhatIf first"] --> P1["phase1-admin.ps1 (admin)"]
+    P1 --> P2["phase2-chipset.ps1 -Installer (admin)"]
+    P2 --> WU["install-windows-updates.ps1 (admin)"]
+    WU --> APPS["install-all.ps1 (admin)"]
+    APPS --> MORE["Optional: install-extras, run-installers, install-msys2-mingw"]
+    MORE --> P45["phase4-5-tuning.ps1 -ExpectedUser (admin)"]
+    P45 --> SO["startup-off.ps1"]
+    SO --> AI["Optional AI: pull-models, ollama-db-set.py, vscode-ai-extensions.cmd"]
+    AI --> LOG["Record changes in the per-PC changelog"]
+    FIX["As needed: fix-fancontrol-search.ps1, read-fans.ps1 (admin)"]
+```
+
+Per-PC log: copy [templates/changelog-template.md](templates/changelog-template.md).
+
+## Safety
+
+> [!WARNING]
+> **Read a script before you run it, and try `-WhatIf` first.**
+>
+> - **Need an admin shell** (`#Requires -RunAsAdministrator`): `phase1-admin`, `phase2-chipset`,
+>   `install-windows-updates`, `install-all`, `install-msys2-mingw`, `phase4-5-tuning`,
+>   `fix-fancontrol-search`, `read-fans`.
+> - **Support `-WhatIf` / `-Confirm`** (`SupportsShouldProcess`): every `.ps1` in `scripts\` except
+>   `read-fans.ps1` (read-only).
+> - **Ask before each change by default** (`ConfirmImpact = 'High'`): every admin script above except `read-fans`.
+> - **Python / cmd dry runs**: `ollama-db-set.py --dry-run`, `set DRYRUN=1` for `vscode-ai-extensions.cmd`.
+> - **Cannot be undone**: disk formatting in `phase1-admin.ps1 -DiskNamePattern` (asks first).
+
+## Progress
+
+Version 0.1.0. Phases 1, 2 and 4-5 have scripts; Phase 3 is TBD. Static checks exist; there are no behaviour
+tests and no GitHub CI. Full table with evidence: [docs/STATUS.md](docs/STATUS.md).
+
+## About
 
 Hari's reusable scripts, checklists and notes for cleaning up and setting up a Windows PC. They are separate from the
 PC Manager app: nothing here is run by the installer, and nothing here starts by itself at boot or login.
 
-**Read a script before you run it, and try `-WhatIf` first** (where the table says yes). Every script takes its
-paths as parameters (run `Get-Help .\scripts\<name>.ps1 -Full`). Logs and registry backups go to
-`-LogDir` (default `%USERPROFILE%\Developer - Hari\changelog`). Edit the app lists and installer paths for the
-PC in front of you.
+Every script takes its paths as parameters (run `Get-Help .\scripts\<name>.ps1 -Full`). Logs and registry
+backups go to `-LogDir` (default `%USERPROFILE%\Developer - Hari\changelog`). Edit the app lists and installer
+paths for the PC in front of you.
 
 ## Folders
 
@@ -18,30 +81,32 @@ PC in front of you.
 | `checklists\` | `dev-and-ai-setup.md`: a numbered checklist of developer and local-AI tools to offer |
 | `templates\` | A blank per-PC changelog |
 | `tests\` | `Run-Checks.ps1`: static checks (parse, PSScriptAnalyzer, py_compile). It never runs the scripts |
+| `docs\` | `SCRIPTS.md` (full reference) and `STATUS.md` (progress) |
 
 ## Scripts
 
 "Admin" scripts stop with a clear error if the shell is not elevated. `-WhatIf` / `-Confirm` work on every script
-marked yes; destructive steps also ask for confirmation by default.
+marked yes; destructive steps also ask for confirmation by default. What each script changes, how to undo it,
+and every parameter: [docs/SCRIPTS.md](docs/SCRIPTS.md).
 
-| Script | Purpose | Admin | -WhatIf | What it changes | How to undo |
-|---|---|---|---|---|---|
-| `phase1-admin.ps1` | First admin pass on a new PC | yes | yes | System Protection + restore point; time service + clock sync; optional `-TimeZoneId`, `-TargetReleaseVersion` (pins feature updates, policy key), `-DiskNamePattern` (formats a blank disk, asks first) | `Set-TimeZone` back (the old value is printed); import `reg-backups\WindowsUpdate-policy-before.reg`; formatting cannot be undone |
-| `phase2-chipset.ps1 -Installer <exe>` | Restore point, then a signed driver installer | yes | yes | Creates a restore point, runs the installer (stops if no restore point or bad signature) | System Restore to "Before drivers (Phase 2)", or uninstall the driver |
-| `install-windows-updates.ps1` | Install pending Windows updates except drivers | yes | yes | Installs updates; licence-gated ones are skipped unless `-AcceptEulas`; never reboots | Settings > Windows Update > Update history > Uninstall updates |
-| `install-all.ps1` | Install an app list with winget (official source only), pull Ollama models | yes | yes | Installs apps; pulls models (`-SkipModels` to skip); opt-in `-RemoveOllamaAutostart`, `-RemovePythonAliases` | Settings > Apps / `winget uninstall`; `ollama rm`; move `Ollama-startup.lnk.bak` back; re-enable aliases in Settings > App execution aliases |
-| `install-extras.ps1` | A few extra apps with winget | no | yes | Installs the apps in `-Ids` | Settings > Apps / `winget uninstall` |
-| `install-msys2-mingw.ps1 -Installer <exe>` | MSYS2 + UCRT64 gcc/g++/gdb/make | yes | yes | Installs MSYS2 under `-Root`, runs pacman, appends `ucrt64\bin` to the machine PATH (old PATH saved in LogDir) | Uninstall MSYS2; restore PATH from the saved file |
-| `run-installers.ps1` | Run downloaded installers one by one (valid signature only) | no | yes | Runs the installers you list (`-Installers`) | Uninstall in Settings > Apps |
-| `run-as-user.ps1 -Script <ps1>` | Run a script once as the interactive user via a one-shot scheduled task | no | yes | Registers a temporary scheduled task (`-Name`), runs the script (with `-ExecutionPolicy Bypass`), removes the task, stops it at `-TimeoutMin` | Nothing to undo; the task is removed |
-| `phase4-5-tuning.ps1 -ExpectedUser <name>` | Startup apps off, Bing search off, Edge background off, Delivery Optimization LAN-only, Game Mode on, Game Bar capture off, transparency off, High performance plan | yes | yes | HKCU/HKLM registry values and the active power plan; every key is exported first to `reg-backups`; Run values are never deleted | `reg import` the saved `.reg`; `powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e` (Balanced) |
-| `startup-off.ps1` | Turn launchers off at startup (keeps them installed) | no | yes | HKCU StartupApproved flags for names matching `-Pattern` | Task Manager > Startup apps > Enable, or `reg import` the saved backup |
-| `fix-fancontrol-search.ps1` | Reinstall FanControl (service) and rebuild the Windows Search index | yes | yes | Stops FanControl, runs its signed installer; stops WSearch, deletes the index files, restarts it (`-SkipFanControl`, `-SkipSearchRebuild`) | Index rebuilds itself; uninstall FanControl in Settings > Apps |
-| `read-fans.ps1` | Read fan RPM + CPU/GPU temps (needs FanControl, PowerShell 7) | yes | n/a (read-only) | Writes only the report file `-OutFile` | Delete the report |
-| `ollama-db-inspect.py` | Back up and print Ollama's settings database | no | read-only | Writes a backup copy + report into `--log-dir` | Delete them |
-| `ollama-db-set.py` | Change Ollama settings (model folder, network exposure, context length, cloud/websearch) | no | `--dry-run` | Only the settings you pass; backup first; refuses if Ollama is running (`--force` overrides) | Copy the backup `.sqlite` back over `db.sqlite` with Ollama stopped |
-| `pull-models.ps1` | Pull a few small chat models through Ollama | no | yes | Downloads models into Ollama's model folder | `ollama rm <model>` |
-| `vscode-ai-extensions.cmd` | Install the Continue and Ollama VS Code extensions | no | `set DRYRUN=1` | Adds two VS Code extensions (`CODE_CMD`, `LOG_DIR` env overrides) | `code --uninstall-extension <id>` |
+| Script | Purpose | Admin | -WhatIf |
+|---|---|---|---|
+| `phase1-admin.ps1` | First admin pass: restore point, clock, optional time zone / update pin / blank-disk format | yes | yes |
+| `phase2-chipset.ps1 -Installer <exe>` | Restore point, then a signed driver installer | yes | yes |
+| `install-windows-updates.ps1` | Install pending Windows updates except drivers; never reboots | yes | yes |
+| `install-all.ps1` | Install an app list with winget (official source only), pull Ollama models | yes | yes |
+| `install-extras.ps1` | A few extra apps with winget | no | yes |
+| `install-msys2-mingw.ps1 -Installer <exe>` | MSYS2 + UCRT64 gcc/g++/gdb/make, added to machine PATH | yes | yes |
+| `run-installers.ps1` | Run downloaded installers one by one (valid signature only) | no | yes |
+| `run-as-user.ps1 -Script <ps1>` | Run a script once as the interactive user via a one-shot scheduled task | no | yes |
+| `phase4-5-tuning.ps1 -ExpectedUser <name>` | Startup apps off, Bing search off, Edge background off, Delivery Optimization LAN-only, Game Mode on, Game Bar capture off, transparency off, High performance plan | yes | yes |
+| `startup-off.ps1` | Turn launchers off at startup (keeps them installed) | no | yes |
+| `fix-fancontrol-search.ps1` | Reinstall FanControl (service) and rebuild the Windows Search index | yes | yes |
+| `read-fans.ps1` | Read fan RPM + CPU/GPU temps (needs FanControl, PowerShell 7) | yes | n/a (read-only) |
+| `ollama-db-inspect.py` | Back up and print Ollama's settings database | no | read-only |
+| `ollama-db-set.py` | Change Ollama settings (model folder, network exposure, context length, cloud/websearch) | no | `--dry-run` |
+| `pull-models.ps1` | Pull a few small chat models through Ollama | no | yes |
+| `vscode-ai-extensions.cmd` | Install the Continue and Ollama VS Code extensions | no | `set DRYRUN=1` |
 
 Run Python scripts with `python -I`.
 
@@ -51,7 +116,7 @@ Run Python scripts with `python -I`.
 pwsh ./tests/Run-Checks.ps1   # parse all .ps1, PSScriptAnalyzer, py_compile; runs nothing from scripts\
 ```
 
-Run the checks locally; nothing in this repo runs on GitHub (no workflows).
+Run the checks locally; nothing in this repo runs on GitHub (no workflows). Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 Every script starts with `# Built by Hari - MIT License` (MIT, see `LICENSE`).
 
 ## Lessons learned
