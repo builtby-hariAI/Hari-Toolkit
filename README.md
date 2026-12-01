@@ -1,5 +1,7 @@
 # Hari-Toolkit
 
+> **Built by Hari.** Released under the [MIT License](LICENSE).
+
 PowerShell scripts, checklists and notes for cleaning up and setting up a Windows PC (drivers, updates, apps,
 startup and gaming tuning, local AI), for anyone setting up a new Windows PC who wants every change logged,
 previewable with `-WhatIf`, and undoable.
