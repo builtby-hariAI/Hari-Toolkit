@@ -1,3 +1,5 @@
+![Hari-Toolkit project cover](docs/visuals/project-cover-202612.svg)
+
 # Hari-Toolkit
 
 > **Built by Hari.** Released under the [MIT License](LICENSE).
